@@ -12,7 +12,7 @@ name: visual-qa
 on:
   push:
     branches:
-      - gpt
+      - main
     paths:
       - "backend/**"
       - "frontend/**"
@@ -20,9 +20,9 @@ on:
   workflow_dispatch:
     inputs:
       capture_base:
-        description: "Also capture the 'before' baseline from the default branch"
+        description: "Also capture the default-branch baseline when comparing from a feature branch"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
