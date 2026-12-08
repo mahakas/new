@@ -145,7 +145,7 @@ describe("apiClient", () => {
     const secondPending = new Promise<Response>((resolve) => {
       releaseSecond = resolve;
     });
-    document.cookie = "csrf_token=csrf-session; path=/";
+    document.cookie = "iran_tutor_csrf=csrf-session; path=/";
     const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       return headers["X-User-Token"] === "user-session-a" ? firstPending : secondPending;
