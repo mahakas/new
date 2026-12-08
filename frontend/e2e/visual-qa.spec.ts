@@ -35,7 +35,9 @@ const USER_TOKEN_KEY = "iran_tutor_user_token";
 
 const VIEWPORTS: Record<string, { width: number; height: number }> = {
   desktop: { width: 1280, height: 900 },
+  tablet: { width: 768, height: 1024 },
   mobile: { width: 390, height: 844 },
+  smallMobile: { width: 320, height: 740 },
 };
 
 type Role = "student" | "admin" | "parent" | "teacher";
@@ -63,6 +65,14 @@ const STUDENT_ROUTES: Array<[string, string]> = [
   ["app-account-appearance", "/app/account/settings/appearance"],
   ["app-account-billing", "/app/account/billing"],
   ["app-account-usage", "/app/account/usage"],
+  ["app-account-help", "/app/account/help"],
+  ["app-account-upgrade", "/app/account/upgrade"],
+  ["app-account-settings", "/app/account/settings"],
+  ["app-settings-general", "/app/account/settings/general"],
+  ["app-settings-notifications", "/app/account/settings/notifications"],
+  ["app-settings-privacy", "/app/account/settings/privacy"],
+  ["app-settings-recycle-bin", "/app/account/settings/recycle-bin"],
+  ["app-settings-storage", "/app/account/settings/storage"],
 ];
 
 const PARENT_ROUTES: Array<[string, string]> = [
@@ -79,17 +89,51 @@ const TEACHER_ROUTES: Array<[string, string]> = [
 
 const ADMIN_ROUTES: Array<[string, string]> = [
   ["admin-overview", "/admin"],
+  ["admin-observability-tab", "/admin?tab=observability"],
+  ["admin-appearance", "/admin?tab=appearance"],
+  ["admin-integrations", "/admin?tab=integrations"],
+  ["admin-providers-tab", "/admin?tab=providers"],
+  ["admin-capabilities", "/admin?tab=capabilities"],
+  ["admin-widgets", "/admin?tab=widgets"],
+  ["admin-agents", "/admin?tab=agents"],
+  ["admin-skills", "/admin?tab=skills"],
+  ["admin-flashcards", "/admin?tab=flashcards"],
+  ["admin-exams", "/admin?tab=exams"],
+  ["admin-deep-learning", "/admin?tab=deep_learning"],
+  ["admin-rich-study", "/admin?tab=rich_study"],
+  ["admin-books", "/admin?tab=books"],
+  ["admin-kb", "/admin?tab=kb"],
+  ["admin-rag", "/admin?tab=rag"],
+  ["admin-verification-tab", "/admin?tab=verification"],
+  ["admin-podcasts", "/admin?tab=podcasts"],
   ["admin-users", "/admin?tab=users"],
+  ["admin-classrooms", "/admin?tab=classrooms"],
+  ["admin-parent-school-tab", "/admin?tab=parent_school"],
+  ["admin-plans", "/admin?tab=plans"],
   ["admin-credits", "/admin?tab=credits"],
   ["admin-sms", "/admin?tab=sms"],
-  ["admin-exams", "/admin?tab=exams"],
-  ["admin-rag", "/admin?tab=rag"],
-  ["admin-agents", "/admin?tab=agents"],
-  ["admin-widgets", "/admin?tab=widgets"],
+  ["admin-roles-tab", "/admin?tab=roles"],
+  ["admin-feedback", "/admin?tab=feedback"],
   ["admin-education", "/admin/education"],
+  ["admin-education-archive", "/admin/education/archive"],
+  ["admin-education-audiences", "/admin/education/audiences"],
+  ["admin-education-branches", "/admin/education/branches"],
+  ["admin-education-cycles", "/admin/education/cycles"],
+  ["admin-education-editions", "/admin/education/editions"],
+  ["admin-education-grades", "/admin/education/grades"],
+  ["admin-education-grounds", "/admin/education/grounds"],
+  ["admin-education-links", "/admin/education/links"],
+  ["admin-education-programs", "/admin/education/programs"],
+  ["admin-education-special", "/admin/education/special"],
+  ["admin-education-subjects", "/admin/education/subjects"],
+  ["admin-education-textbooks", "/admin/education/textbooks"],
+  ["admin-education-validity", "/admin/education/validity"],
+  ["admin-education-verification", "/admin/education/verification"],
+  ["admin-education-years", "/admin/education/years"],
   ["admin-roles", "/admin/roles"],
   ["admin-providers", "/admin/providers"],
   ["admin-observability", "/admin/observability"],
+  ["admin-parent-school", "/admin/parent-school"],
 ];
 
 function userAuthHeaders(token: string): Record<string, string> {
@@ -141,6 +185,16 @@ async function loginAdmin(context: BrowserContext): Promise<string> {
     { key: ADMIN_TOKEN_KEY, value: token }
   );
   return token;
+}
+
+async function findAdminUserId(context: BrowserContext, token: string): Promise<string | null> {
+  const res = await context.request.get("/api/v1/admin/users?page=1&page_size=1", {
+    headers: { Authorization: `Bearer ${token}`, "X-Admin-Token": token },
+  });
+  expect.soft(res.ok(), `admin user fixture lookup: ${res.status()}`).toBeTruthy();
+  if (!res.ok()) return null;
+  const payload = (await res.json()) as { users?: Array<{ id?: string }> };
+  return typeof payload.users?.[0]?.id === "string" ? payload.users[0].id : null;
 }
 
 /**
@@ -258,9 +312,8 @@ async function captureRoutes(
       } else if (role === "student" || role === "admin") {
         const mode = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
         if (mode !== theme) {
-          // Known app bug (visual QA finding): admin theme does not always
-          // persist across in-app navigation. Re-apply through the real UI
-          // toggle and flag it.
+          // Recover the remaining sweep so later screenshots retain the target
+          // theme, but keep the drift visible as a regression in diagnostics.
           themeReapplied = true;
           await setThemeViaUi(page, theme, role);
           await page.waitForTimeout(350);
@@ -284,6 +337,45 @@ async function captureRoutes(
             const cls = typeof el.className === "string" ? el.className : "";
             return `${el.tagName.toLowerCase()}.${cls.split(" ").filter(Boolean).slice(0, 2).join(".")}`;
           });
+        const isVisible = (el: Element) => {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+        };
+        const buttons = Array.from(document.querySelectorAll("button")).filter(isVisible);
+        const unnamedButtons = buttons
+          .filter((button) => {
+            const labelledBy = (button.getAttribute("aria-labelledby") ?? "")
+              .split(/\s+/)
+              .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+              .filter(Boolean)
+              .join(" ");
+            const svgTitle = button.querySelector("svg title")?.textContent?.trim() ?? "";
+            return !(
+              button.getAttribute("aria-label")?.trim() ||
+              button.getAttribute("title")?.trim() ||
+              button.innerText?.trim() ||
+              labelledBy ||
+              svgTitle
+            );
+          })
+          .slice(0, 10)
+          .map((button) => {
+            const cls = typeof button.className === "string" ? button.className : "";
+            return `button.${cls.split(" ").filter(Boolean).slice(0, 2).join(".")}`;
+          });
+        const undersizedButtons = buttons
+          .filter((button) => {
+            if (button.getAttribute("aria-hidden") === "true") return false;
+            const rect = button.getBoundingClientRect();
+            return rect.width < 24 || rect.height < 24;
+          })
+          .slice(0, 10)
+          .map((button) => {
+            const rect = button.getBoundingClientRect();
+            const cls = typeof button.className === "string" ? button.className : "";
+            return `button.${cls.split(" ").filter(Boolean).slice(0, 2).join(".")} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+          });
         const cacheRaw =
           window.localStorage.getItem("darsyar_admin_preferences_cache_v1") ??
           window.localStorage.getItem("darsyar_preferences_cache_v1");
@@ -300,12 +392,20 @@ async function captureRoutes(
           brandAccent: getComputedStyle(document.documentElement).getPropertyValue("--teal").trim().toLowerCase(),
           canvasToken: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim().toLowerCase(),
           cacheTheme,
+          unnamedButtons,
+          undersizedButtons,
           url: location.href.slice(0, 120),
           title: document.title.slice(0, 60),
           text: (document.body?.innerText ?? "").replace(/\s+/g, " ").slice(0, 90),
           wide,
         };
       });
+      const serverErrors = failedResponses.filter((item) => /^5\d\d\s/.test(item));
+      expect.soft(serverErrors, `${tag}__${name} server errors`).toEqual([]);
+
+      expect.soft(themeReapplied, `${tag}__${name} theme must persist across route changes`).toBe(false);
+      expect.soft(diag.unnamedButtons, `${tag}__${name} buttons must have accessible names`).toEqual([]);
+
       const expectedAccent = theme === "light" ? "#4f46e5" : "#a5b4fc";
       const expectedCanvas = theme === "light" ? "#f5f6fc" : "#11152a";
       expect.soft(diag.brandAccent, `${tag}__${name} default brand accent`).toBe(expectedAccent);
@@ -325,7 +425,7 @@ async function captureRoutes(
         }) + "\n",
         "utf8"
       );
-      await page.screenshot({ path: `${SHOTS}/${tag}__${name}.png`, fullPage: true });
+      await page.screenshot({ path: `${SHOTS}/${tag}__${name}.jpg`, type: "jpeg", quality: 88, fullPage: true });
     });
   }
 }
@@ -337,7 +437,7 @@ test.describe("landing", () => {
       await page.goto("/", { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("networkidle").catch(() => undefined);
       await page.waitForTimeout(600);
-      await page.screenshot({ path: `${SHOTS}/landing__${vpName}__landing.png`, fullPage: true });
+      await page.screenshot({ path: `${SHOTS}/landing__${vpName}__landing.jpg`, type: "jpeg", quality: 88, fullPage: true });
     });
   }
 });
@@ -357,8 +457,13 @@ for (const theme of ["light", "dark"] as const) {
       test(`capture admin routes`, async ({ context, page }) => {
         test.setTimeout(300_000);
         await page.setViewportSize(vp);
-        await loginAdmin(context);
-        await captureRoutes(page, ADMIN_ROUTES, `${theme}__${vpName}`, "admin", theme);
+        const token = await loginAdmin(context);
+        const userId = await findAdminUserId(context, token);
+        expect.soft(userId, "admin detail route fixture").toBeTruthy();
+        const routes: Array<[string, string]> = userId
+          ? [...ADMIN_ROUTES, ["admin-user-detail", `/admin/users/${encodeURIComponent(userId)}`]]
+          : ADMIN_ROUTES;
+        await captureRoutes(page, routes, `${theme}__${vpName}`, "admin", theme);
       });
     });
 
