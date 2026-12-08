@@ -136,6 +136,44 @@ describe("apiClient", () => {
     await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }]);
   });
 
+
+  it("does not de-duplicate identical mutations across different user sessions", async () => {
+    let releaseFirst: (value: Response) => void = () => {};
+    let releaseSecond: (value: Response) => void = () => {};
+    const firstPending = new Promise<Response>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondPending = new Promise<Response>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      return headers["X-User-Token"] === "user-session-a" ? firstPending : secondPending;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = apiRequest("/api/v1/messages", {
+      method: "POST",
+      body: { message: "same payload" },
+      headers: { "X-User-Token": "user-session-a" },
+      csrf: false,
+    });
+    const second = apiRequest("/api/v1/messages", {
+      method: "POST",
+      body: { message: "same payload" },
+      headers: { "X-User-Token": "user-session-b" },
+      csrf: false,
+    });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    releaseFirst(jsonResponse({ owner: "a" }));
+    releaseSecond(jsonResponse({ owner: "b" }));
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { owner: "a" },
+      { owner: "b" },
+    ]);
+  });
+
   it("reports network failures instead of throwing a raw TypeError", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     const error = await apiRequest("/api/v1/admin/users", { method: "POST", body: {} }).catch((cause) => cause);
