@@ -35,7 +35,9 @@ const USER_TOKEN_KEY = "iran_tutor_user_token";
 
 const VIEWPORTS: Record<string, { width: number; height: number }> = {
   desktop: { width: 1280, height: 900 },
+  tablet: { width: 768, height: 1024 },
   mobile: { width: 390, height: 844 },
+  smallMobile: { width: 320, height: 740 },
 };
 
 type Role = "student" | "admin" | "parent" | "teacher";
