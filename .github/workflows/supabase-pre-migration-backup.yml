@@ -60,7 +60,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/supabase-pre-migration.dump.gpg" | tee "$RUNNER_TEMP/supabase-pre-migration.sha256"
 
       - name: Upload encrypted backup artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: supabase-pre-migration-encrypted-${{ github.run_id }}
           path: |
