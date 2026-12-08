@@ -62,7 +62,6 @@ describe("apiClient", () => {
     await apiRequest("/api/v1/auth/login", {
       method: "POST",
       body: { phone_number: "09123456789", password: "secret123" },
-      csrf: false,
     });
 
     const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
@@ -146,6 +145,7 @@ describe("apiClient", () => {
     const secondPending = new Promise<Response>((resolve) => {
       releaseSecond = resolve;
     });
+    document.cookie = "csrf_token=csrf-session; path=/";
     const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       return headers["X-User-Token"] === "user-session-a" ? firstPending : secondPending;
