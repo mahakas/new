@@ -266,6 +266,8 @@ def verify_backup(backup_path: Path) -> dict[str, Any]:
     if not isinstance(storage_entries, list):
         raise BackupError("فهرست فایل‌های storage در manifest معتبر نیست.")
     storage_root = backup_path / "storage"
+    if storage_root.is_symlink() or not storage_root.is_dir():
+        raise BackupError("پوشهٔ storage در بکاپ وجود ندارد یا معتبر نیست.")
     seen_paths: set[str] = set()
     for entry in storage_entries:
         if not isinstance(entry, dict):
