@@ -625,6 +625,12 @@ async def seed_database() -> None:
         await seed_curriculum_taxonomy(session)
         await seed_plans(session)
         await seed_billing_settings(session)
+        # Initialize platform SMS wallets and tariffs before the app accepts
+        # concurrent admin reads; otherwise first-use GETs can race while
+        # inserting the same unique default tariff rows.
+        from app.services.sms_wallet_service import ensure_sms_defaults
+
+        await ensure_sms_defaults(session)
         # Phase 2: capability registry + skills + Phase 1 dynamic RBAC (idempotent, admin-safe).
         from app.services.capability_service import seed_capabilities
         from app.services.rbac_matrix_service import seed_rbac
