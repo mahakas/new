@@ -290,6 +290,8 @@ def restore_backup(backup_path: Path, *, database_url: str, storage_dir: Path) -
     report = verify_backup(backup_path)
     if not report["ok"]:
         raise BackupError(f"بکاپ خراب است؛ بازیابی متوقف شد: {report['mismatches'][:5]}")
+    if storage_dir.is_symlink():
+        raise BackupError("پوشهٔ مقصد storage نباید symlink باشد.")
     manifest = report["manifest"]
 
     restored_db = None
@@ -321,8 +323,6 @@ def restore_backup(backup_path: Path, *, database_url: str, storage_dir: Path) -
             raise BackupError(f"بررسی یکپارچگی SQLite پس از بازیابی ناموفق بود: {integrity}")
         restored_db = str(target_db)
 
-    if storage_dir.is_symlink():
-        raise BackupError("پوشهٔ مقصد storage نباید symlink باشد.")
     if storage_dir.exists():
         shutil.rmtree(storage_dir)
     storage_dir.mkdir(parents=True, exist_ok=True)
