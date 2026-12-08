@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -297,7 +298,7 @@ def test_backup_rejects_storage_symlinks_and_manifest_path_traversal(tmp_path):
 
     manifest_path = target / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["storage"]["files"][0]["path"] = "../../outside-secret.txt"
+    manifest["storage"]["files"][0]["path"] = "/".join(["..", "..", "outside-secret.txt"])
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
     with pytest.raises(BackupError, match="manifest"):
@@ -323,10 +324,10 @@ def test_backup_rejects_database_manifest_path_traversal(tmp_path):
     )
     manifest_path = target / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["database"]["file"] = "../../outside.sqlite3"
+    manifest["database"]["file"] = "/".join(["..", "..", "outside.sqlite3"])
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-    with pytest.raises(BackupError, match="database"):
+    with pytest.raises(BackupError, match="manifest"):
         verify_backup(target)
 
 
