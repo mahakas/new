@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   apiRequest,
@@ -20,6 +20,11 @@ describe("apiClient", () => {
   beforeEach(() => {
     clearCsrfMemo();
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    document.cookie = "iran_tutor_csrf=; Max-Age=0; path=/";
+    vi.unstubAllGlobals();
   });
 
   it("attaches the CSRF token from the cookie to mutating requests", async () => {
