@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -21,8 +22,12 @@ import pytest
 from app.core.observability import MetricsRegistry, metrics, metrics_access_allowed
 from app.models.curriculum import Book, BookStatus
 from app.services.alerting import dispatch_alerts, evaluate_alerts
+from app.services import backup_service
 from app.services.backup_service import (
     BackupError,
+    _postgres_cli_env,
+    _postgres_cli_url,
+    copy_storage_tree,
     create_backup,
     pg_dump_backup,
     prune_backups,
@@ -266,6 +271,92 @@ def test_backup_verify_restore_round_trip_with_corruption_check(tmp_path):
     removed = prune_backups(backup_dir, keep=1)
     assert len(removed) == 1
     assert len([p for p in backup_dir.iterdir() if p.is_dir()]) == 1
+
+
+
+def test_backup_rejects_storage_symlinks_and_manifest_path_traversal(tmp_path):
+    outside = tmp_path / "outside-secret.txt"
+    outside.write_text("must-not-be-backed-up", encoding="utf-8")
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    (storage / "leak.txt").symlink_to(outside)
+
+    with pytest.raises(BackupError, match="symlink"):
+        copy_storage_tree(storage, tmp_path / "backup-storage")
+
+    db_path = tmp_path / "app.sqlite3"
+    _make_fixture_db(db_path)
+    safe_storage = tmp_path / "safe-storage"
+    safe_storage.mkdir()
+    (safe_storage / "note.txt").write_text("safe", encoding="utf-8")
+    target = create_backup(
+        database_url=f"sqlite+aiosqlite:///{db_path}",
+        storage_dir=safe_storage,
+        backup_dir=tmp_path / "backups",
+        label="path-check",
+    )
+
+    manifest_path = target / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["storage"]["files"][0]["path"] = "/".join(["..", "..", "..", "outside-secret.txt"])
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(BackupError, match="manifest"):
+        verify_backup(target)
+    with pytest.raises(BackupError, match="manifest"):
+        restore_backup(
+            target,
+            database_url=f"sqlite+aiosqlite:///{db_path}",
+            storage_dir=safe_storage,
+        )
+    assert outside.read_text(encoding="utf-8") == "must-not-be-backed-up"
+    assert (safe_storage / "note.txt").read_text(encoding="utf-8") == "safe"
+
+
+def test_backup_rejects_database_manifest_path_traversal(tmp_path):
+    db_path = tmp_path / "app.sqlite3"
+    _make_fixture_db(db_path)
+    target = create_backup(
+        database_url=f"sqlite+aiosqlite:///{db_path}",
+        storage_dir=tmp_path / "storage",
+        backup_dir=tmp_path / "backups",
+        label="db-path-check",
+    )
+    manifest_path = target / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["database"]["file"] = "/".join(["..", "..", "outside.sqlite3"])
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(BackupError, match="manifest"):
+        verify_backup(target)
+
+
+def test_postgres_cli_never_exposes_password_in_process_arguments():
+    url = "postgresql+asyncpg://backup-user:s%40cret%3Avalue@db.example:5432/darsyar?sslmode=require"
+    safe_url = _postgres_cli_url(url)
+    assert safe_url == "postgresql://backup-user@db.example:5432/darsyar?sslmode=require"
+    assert _postgres_cli_env(url) == {"PGPASSWORD": "s@cret:value"}
+
+
+def test_pg_dump_receives_password_through_environment_only(tmp_path, monkeypatch):
+    captured: dict[str, Any] = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        dump_path = Path(args[args.index("-f") + 1])
+        dump_path.write_bytes(b"fake-custom-format-dump")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(backup_service.shutil, "which", lambda _name: "/usr/bin/pg_dump")
+    monkeypatch.setattr(backup_service.subprocess, "run", fake_run)
+
+    url = "postgresql+asyncpg://backup-user:private-password@db.example:5432/darsyar"
+    meta = pg_dump_backup(url, tmp_path / "database.dump")
+
+    assert meta["engine"] == "postgresql"
+    assert "private-password" not in " ".join(captured["args"])
+    assert captured["kwargs"]["env"]["PGPASSWORD"] == "private-password"
 
 
 def test_pg_dump_path_is_real_or_honestly_skipped(tmp_path):
