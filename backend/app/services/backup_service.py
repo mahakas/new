@@ -96,8 +96,8 @@ def _safe_manifest_relative_path(value: Any) -> Path:
         not isinstance(value, str)
         or not value
         or len(value) > 1024
-        or "\\x00" in value
-        or "\\\\" in value
+        or chr(0) in value
+        or chr(92) in value
         or value.startswith("/")
     ):
         raise BackupError("مسیر فایل در manifest بکاپ معتبر نیست.")
