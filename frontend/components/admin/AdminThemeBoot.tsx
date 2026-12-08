@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 
 import {
   ADMIN_PREFERENCES_STORAGE_KEY,
@@ -9,13 +10,14 @@ import {
 } from "@/lib/preferences";
 
 /**
- * Applies the admin appearance preferences (cached by the admin panel's own
- * appearance controls) to standalone admin sub-apps (/admin/education,
- * /admin/roles, /admin/providers, /admin/observability) that render outside the
- * main admin shell. Without it those pages ignored light/dark preferences
- * entirely (found by visual QA: no data-theme attribute at all).
+ * Keeps the administrator's appearance preferences active across every admin
+ * route. The pathname dependency is intentional: Next.js may preserve the
+ * shared layout while replacing route content, so a mount-only effect is not
+ * sufficient when a route subtree reinitializes document-level styling.
  */
 export default function AdminThemeBoot({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(ADMIN_PREFERENCES_STORAGE_KEY);
@@ -23,15 +25,13 @@ export default function AdminThemeBoot({ children }: { children: ReactNode }) {
         ? normalizePreferencesClient(JSON.parse(raw) as Partial<Parameters<typeof normalizePreferencesClient>[0]>)
         : null;
       if (prefs) {
-        applyPreferencesToDocument(
-          prefs,
-          window.matchMedia("(prefers-color-scheme: dark)").matches
-        );
+        const systemIsDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+        applyPreferencesToDocument(prefs, systemIsDark);
       }
     } catch {
-      /* ignore storage restrictions */
+      /* Ignore storage restrictions and malformed cached preferences. */
     }
-  }, []);
+  }, [pathname]);
 
   return <>{children}</>;
 }

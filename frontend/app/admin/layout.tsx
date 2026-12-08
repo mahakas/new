@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import AdminThemeBoot from "@/components/admin/AdminThemeBoot";
 
 export const metadata: Metadata = {
   title: "پنل مدیریت | درسیار",
@@ -6,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function AdminLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return children;
+  return <AdminThemeBoot>{children}</AdminThemeBoot>;
 }
