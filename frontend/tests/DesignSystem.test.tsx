@@ -433,4 +433,14 @@ describe("Darsyar Indigo theme contract", () => {
     expect(customized.appearance.light.accent).toBe("#0b7285");
   });
 });
-
+describe("Responsive student dashboard", () => {
+  it("uses a single full-width widget column on compact screens", () => {
+    const css = readCss("app/student-redesign.css");
+    const mobileDashboard = css.slice(css.lastIndexOf("/* Mobile dashboard: stack every widget"));
+    expect(mobileDashboard).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(mobileDashboard).toContain("grid-auto-flow: row");
+    expect(mobileDashboard).toContain("grid-auto-columns: auto");
+    expect(mobileDashboard).toContain("grid-column: 1 / -1");
+    expect(mobileDashboard).toContain("overflow: visible");
+  });
+});
