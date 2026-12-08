@@ -1,0 +1,99 @@
+name: ops-backup-drill
+
+# Phase 14 (T14.4) — real PostgreSQL backup/restore drill (pg_dump/pg_restore)
+# plus the SQLite round-trip from the ops test suite. Runs on pushes/PRs and on
+# demand; the monthly production restore drill is documented in
+# docs/OPERATIONS_RUNBOOK.md.
+
+on:
+  push:
+    branches: [main, gpt, "arena/**"]
+    paths:
+      - "backend/app/services/backup_service.py"
+      - "backend/app/core/config.py"
+      - "backend/tests/test_phase14_ops_backup_alerting.py"
+      - "backend/tests/test_backup*.py"
+      - ".github/workflows/ops-backup-drill.yml"
+  pull_request:
+    paths:
+      - "backend/app/services/backup_service.py"
+      - "backend/app/core/config.py"
+      - "backend/tests/test_phase14_ops_backup_alerting.py"
+      - "backend/tests/test_backup*.py"
+      - ".github/workflows/ops-backup-drill.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backup-restore-drill:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: darsyar
+          POSTGRES_PASSWORD: darsyar
+          POSTGRES_DB: darsyar_drill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U darsyar -d darsyar_drill"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: sqlite+aiosqlite:///./ci-drill.sqlite3
+      LLM_BASE_URL: http://127.0.0.1:9
+      LLM_API_KEY: ci-drill-key
+      VISION_MODEL_A: ci-a
+      VISION_MODEL_B: ci-b
+      VISION_MODEL_PRIMARY: ci-a
+      SECRET_KEY: ci-backup-drill-secret-key-32-chars-min
+      BACKUP_PG_DRILL_URL: postgresql+asyncpg://darsyar:darsyar@localhost:5432/darsyar_drill
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install --require-hashes -r requirements-dev.lock
+
+      - name: Install PostgreSQL 16 client tools
+        shell: bash
+        run: |
+          # Keep pg_dump/pg_restore aligned with the PostgreSQL 16 service image.
+          # The runner's unpinned apt package can be newer and emit SQL unsupported by PG16.
+          docker pull postgres:16
+          mkdir -p "$RUNNER_TEMP/postgres16-bin"
+          cat > "$RUNNER_TEMP/postgres16-bin/pg_dump" <<'EOF'
+          #!/usr/bin/env bash
+          exec docker run --rm --network host \
+            -v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
+            -v /tmp:/tmp \
+            -w "${GITHUB_WORKSPACE}/backend" \
+            postgres:16 pg_dump "$@"
+          EOF
+          cat > "$RUNNER_TEMP/postgres16-bin/pg_restore" <<'EOF'
+          #!/usr/bin/env bash
+          exec docker run --rm --network host \
+            -v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
+            -v /tmp:/tmp \
+            -w "${GITHUB_WORKSPACE}/backend" \
+            postgres:16 pg_restore "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/postgres16-bin/pg_dump" "$RUNNER_TEMP/postgres16-bin/pg_restore"
+          echo "$RUNNER_TEMP/postgres16-bin" >> "$GITHUB_PATH"
+          pg_dump --version
+          pg_restore --version
+
+      - name: Run backup/restore drill (SQLite round-trip + PostgreSQL pg_dump/pg_restore)
+        working-directory: backend
+        run: python -m pytest tests/test_phase14_ops_backup_alerting.py -q
