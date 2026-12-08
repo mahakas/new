@@ -346,7 +346,7 @@ async function captureRoutes(
         const unnamedButtons = buttons
           .filter((button) => {
             const labelledBy = (button.getAttribute("aria-labelledby") ?? "")
-              .split(/\\s+/)
+              .split(/\s+/)
               .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
               .filter(Boolean)
               .join(" ");
