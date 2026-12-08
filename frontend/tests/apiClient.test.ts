@@ -156,13 +156,11 @@ describe("apiClient", () => {
       method: "POST",
       body: { message: "same payload" },
       headers: { "X-User-Token": "user-session-a" },
-      csrf: false,
     });
     const second = apiRequest("/api/v1/messages", {
       method: "POST",
       body: { message: "same payload" },
       headers: { "X-User-Token": "user-session-b" },
-      csrf: false,
     });
 
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
