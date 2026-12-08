@@ -312,9 +312,8 @@ async function captureRoutes(
       } else if (role === "student" || role === "admin") {
         const mode = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
         if (mode !== theme) {
-          // Known app bug (visual QA finding): admin theme does not always
-          // persist across in-app navigation. Re-apply through the real UI
-          // toggle and flag it.
+          // Recover the remaining sweep so later screenshots retain the target
+          // theme, but keep the drift visible as a regression in diagnostics.
           themeReapplied = true;
           await setThemeViaUi(page, theme, role);
           await page.waitForTimeout(350);
@@ -338,6 +337,45 @@ async function captureRoutes(
             const cls = typeof el.className === "string" ? el.className : "";
             return `${el.tagName.toLowerCase()}.${cls.split(" ").filter(Boolean).slice(0, 2).join(".")}`;
           });
+        const isVisible = (el: Element) => {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+        };
+        const buttons = Array.from(document.querySelectorAll("button")).filter(isVisible);
+        const unnamedButtons = buttons
+          .filter((button) => {
+            const labelledBy = (button.getAttribute("aria-labelledby") ?? "")
+              .split(/\\s+/)
+              .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+              .filter(Boolean)
+              .join(" ");
+            const svgTitle = button.querySelector("svg title")?.textContent?.trim() ?? "";
+            return !(
+              button.getAttribute("aria-label")?.trim() ||
+              button.getAttribute("title")?.trim() ||
+              button.innerText?.trim() ||
+              labelledBy ||
+              svgTitle
+            );
+          })
+          .slice(0, 10)
+          .map((button) => {
+            const cls = typeof button.className === "string" ? button.className : "";
+            return `button.${cls.split(" ").filter(Boolean).slice(0, 2).join(".")}`;
+          });
+        const undersizedButtons = buttons
+          .filter((button) => {
+            if (button.getAttribute("aria-hidden") === "true") return false;
+            const rect = button.getBoundingClientRect();
+            return rect.width < 24 || rect.height < 24;
+          })
+          .slice(0, 10)
+          .map((button) => {
+            const rect = button.getBoundingClientRect();
+            const cls = typeof button.className === "string" ? button.className : "";
+            return `button.${cls.split(" ").filter(Boolean).slice(0, 2).join(".")} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+          });
         const cacheRaw =
           window.localStorage.getItem("darsyar_admin_preferences_cache_v1") ??
           window.localStorage.getItem("darsyar_preferences_cache_v1");
@@ -354,14 +392,19 @@ async function captureRoutes(
           brandAccent: getComputedStyle(document.documentElement).getPropertyValue("--teal").trim().toLowerCase(),
           canvasToken: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim().toLowerCase(),
           cacheTheme,
+          unnamedButtons,
+          undersizedButtons,
           url: location.href.slice(0, 120),
           title: document.title.slice(0, 60),
           text: (document.body?.innerText ?? "").replace(/\s+/g, " ").slice(0, 90),
           wide,
         };
       });
-      const serverErrors = failedResponses.filter((item) => /^5\\d\\d\\s/.test(item));
+      const serverErrors = failedResponses.filter((item) => /^5\d\d\s/.test(item));
       expect.soft(serverErrors, `${tag}__${name} server errors`).toEqual([]);
+
+      expect.soft(themeReapplied, `${tag}__${name} theme must persist across route changes`).toBe(false);
+      expect.soft(diag.unnamedButtons, `${tag}__${name} buttons must have accessible names`).toEqual([]);
 
       const expectedAccent = theme === "light" ? "#4f46e5" : "#a5b4fc";
       const expectedCanvas = theme === "light" ? "#f5f6fc" : "#11152a";
