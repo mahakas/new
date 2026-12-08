@@ -1,0 +1,503 @@
+"use client";
+
+import { cardClass, tableClass } from "@/components/ui";
+import { api, ApiError } from "@/lib/apiClient";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AdminAuditDetail, AdminAuditSummary } from "@/lib/adminAuditTypes";
+import AdminAuditDetailDrawer from "@/components/AdminAuditDetailDrawer";
+import AdminDeletedChatsSection from "@/components/AdminDeletedChatsSection";
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Clock,
+  Eye,
+  Filter,
+  Flag,
+  LoaderCircle,
+  RefreshCw,
+  Search,
+  X,
+  XCircle,
+} from "lucide-react";
+
+type AuditListPayload = {
+  total: number;
+  limit: number;
+  offset: number;
+  items: AdminAuditSummary[];
+};
+
+type SummaryPayload = {
+  days: number;
+  totals: {
+    calls: number;
+    tokens_in: number;
+    tokens_out: number;
+    estimated_cost_usd: number;
+    errors: number;
+    flagged: number;
+  };
+  by_feature: Record<string, { calls: number; tokens_in: number; tokens_out: number; estimated_cost_usd: number }>;
+  by_day: Record<string, { calls: number; tokens_in: number; tokens_out: number; estimated_cost_usd: number }>;
+  by_user: Record<string, { calls: number; tokens_in: number; tokens_out: number; estimated_cost_usd: number }>;
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  success: "موفق",
+  error: "خطا",
+  blocked: "مسدود",
+  flagged: "علامت‌خورده",
+};
+
+const FEATURE_LABELS: Record<string, string> = {
+  chat: "گفت‌وگو",
+  solve: "حل تمرین",
+  quiz: "آزمون",
+  vision_ocr: "خواندن تصویر",
+  stt: "گفتار به متن",
+  embedding: "بردارسازی",
+  embedding_query: "جست‌وجوی برداری",
+  ingest_ocr: "پردازش کتاب",
+  flashcards: "فلش‌کارت",
+};
+
+export default function AdminObservabilityPanel({
+  authHeaders,
+  onUnauthorized,
+}: {
+  authHeaders: Record<string, string>;
+  onUnauthorized: () => void;
+}) {
+  const [list, setList] = useState<AuditListPayload | null>(null);
+  const [summary, setSummary] = useState<SummaryPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [detail, setDetail] = useState<AdminAuditDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  // Phase 06 URL contract: the observability working context (feature/status/
+  // flagged/user/days/page) is read back from the URL on mount and mirrored
+  // into it on change, so refresh and shared links keep the exact view.
+  const urlParams = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search);
+    } catch {
+      return new URLSearchParams();
+    }
+  }, []);
+
+  const [featureFilter, setFeatureFilter] = useState(urlParams.get("feature") ?? "");
+  const [statusFilter, setStatusFilter] = useState(urlParams.get("status") ?? "");
+  const [flaggedOnly, setFlaggedOnly] = useState(urlParams.get("flagged") === "true");
+  const [userFilter, setUserFilter] = useState(urlParams.get("user") ?? "");
+  const [days, setDays] = useState(() => {
+    const parsed = Number.parseInt(urlParams.get("days") ?? "7", 10);
+    return parsed >= 1 && parsed <= 90 ? parsed : 7;
+  });
+  const [page, setPage] = useState(() => Math.max(0, Number.parseInt(urlParams.get("page") ?? "0", 10) || 0));
+  const pageSize = 25;
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (featureFilter) params.set("feature", featureFilter);
+      else params.delete("feature");
+      if (statusFilter) params.set("status", statusFilter);
+      else params.delete("status");
+      if (flaggedOnly) params.set("flagged", "true");
+      else params.delete("flagged");
+      if (userFilter.trim()) params.set("user", userFilter.trim());
+      else params.delete("user");
+      if (days !== 7) params.set("days", String(days));
+      else params.delete("days");
+      if (page > 0) params.set("page", String(page));
+      else params.delete("page");
+      window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+    } catch {
+      // history is best-effort
+    }
+  }, [featureFilter, statusFilter, flaggedOnly, userFilter, days, page]);
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams();
+    if (featureFilter) params.set("feature_key", featureFilter);
+    if (statusFilter) params.set("status", statusFilter);
+    if (flaggedOnly) params.set("flagged_only", "true");
+    if (userFilter.trim()) params.set("user_id", userFilter.trim());
+    params.set("limit", String(pageSize));
+    params.set("offset", String(page * pageSize));
+    return params.toString();
+  }, [featureFilter, statusFilter, flaggedOnly, userFilter, page]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [list, summary] = await Promise.all([
+        api.get<AuditListPayload>(`/api/v1/admin/audit-logs?${query}`, { headers: authHeaders }),
+        api.get<SummaryPayload>(`/api/v1/admin/audit-logs/summary?days=${days}`, { headers: authHeaders }),
+      ]);
+      setList(list);
+      setSummary(summary);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) onUnauthorized();
+      if (e instanceof ApiError && e.kind !== "network") setError("دسترسی مدیریت منقضی شده است.");
+      else setError("بارگذاری گزارش‌ها ناموفق بود.");
+    } finally {
+      setLoading(false);
+    }
+  }, [authHeaders, days, onUnauthorized, query]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  async function openDetail(id: string) {
+    setDetailLoading(true);
+    try {
+      try {
+        const payload = await api.get<{ item?: AdminAuditDetail }>(`/api/v1/admin/audit-logs/${id}`, {
+          headers: authHeaders,
+        });
+        setDetail(payload.item as AdminAuditDetail);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) onUnauthorized();
+        // preserved: silent on non-ok (old code returned early on !handle)
+      }
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  async function flagRecord(id: string) {
+    try {
+      await api.post(`/api/v1/admin/audit-logs/${id}/flag`, { reason: "admin_review" }, {
+        headers: authHeaders,
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) onUnauthorized();
+      return; // preserved: silent on non-ok
+    }
+    setMessage("رکورد برای بازبینی علامت‌گذاری شد.");
+    await load();
+  }
+
+  const totalPages = list ? Math.max(1, Math.ceil(list.total / pageSize)) : 1;
+
+  return (
+    <div className="admin-billing-stack">
+      {message && (
+        <div className="success-note admin-banner">
+          <CheckCircle2 size={15} />
+          {message}
+        </div>
+      )}
+      {error && <div className="inline-error admin-banner">{error}</div>}
+
+      <AdminDeletedChatsSection authHeaders={authHeaders} onUnauthorized={onUnauthorized} />
+
+      <section className={cardClass("admin")}>
+        <div className="card-heading">
+          <div>
+            <h2>مرکز شفافیت کامل (Glass-Box)</h2>
+            <p>
+              هر فراخوانی هوش مصنوعی با پرامپت، پاسخ، منابع کتاب، توکن، هزینه و تأخیر ثبت می‌شود.
+              هیچ درخواستی از دید مدیر پنهان نیست.
+            </p>
+          </div>
+          <div className="admin-chip-row">
+            <label className="admin-muted">
+              بازه:
+              <select
+                value={days}
+                onChange={(event) => setDays(Number(event.target.value))}
+                style={{ marginInlineStart: 6 }}
+              >
+                <option value={1}>۱ روز</option>
+                <option value={7}>۷ روز</option>
+                <option value={30}>۳۰ روز</option>
+                <option value={90}>۹۰ روز</option>
+              </select>
+            </label>
+            <button type="button" className="admin-theme-chip" onClick={() => void load()}>
+              <RefreshCw size={14} /> بازخوانی
+            </button>
+          </div>
+        </div>
+
+        {summary && (
+          <div className="admin-stat-grid">
+            <StatCard label="تعداد فراخوانی" value={summary.totals.calls} icon={<Bot size={16} />} />
+            <StatCard
+              label="توکن ورودی / خروجی"
+              value={`${summary.totals.tokens_in.toLocaleString("fa-IR")} / ${summary.totals.tokens_out.toLocaleString("fa-IR")}`}
+              icon={<Clock size={16} />}
+            />
+            <StatCard
+              label="هزینهٔ تخمینی (دلار)"
+              value={`$${summary.totals.estimated_cost_usd.toFixed(4)}`}
+              icon={<Eye size={16} />}
+            />
+            <StatCard
+              label="خطا / علامت‌خورده"
+              value={`${summary.totals.errors} / ${summary.totals.flagged}`}
+              icon={<AlertTriangle size={16} />}
+            />
+          </div>
+        )}
+
+        {summary && Object.keys(summary.by_feature).length > 0 && (
+          <div className={tableClass("admin-wrap")} style={{ marginTop: 14 }}>
+            <table className={tableClass("admin")}>
+              <thead>
+                <tr>
+                  <th>قابلیت</th>
+                  <th>فراخوانی</th>
+                  <th>توکن ورودی</th>
+                  <th>توکن خروجی</th>
+                  <th>هزینه (دلار)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(summary.by_feature).map(([feature, stats]) => (
+                  <tr key={feature}>
+                    <td>{FEATURE_LABELS[feature] ?? feature}</td>
+                    <td>{stats.calls.toLocaleString("fa-IR")}</td>
+                    <td>{stats.tokens_in.toLocaleString("fa-IR")}</td>
+                    <td>{stats.tokens_out.toLocaleString("fa-IR")}</td>
+                    <td>${stats.estimated_cost_usd.toFixed(4)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className={cardClass("admin")}>
+        <div className="card-heading">
+          <div>
+            <h2>گزارش فراخوانی‌ها</h2>
+            <p>فیلتر بر اساس قابلیت، وضعیت، کاربر و رکوردهای علامت‌خورده.</p>
+          </div>
+          <span className="step-badge">
+            <Filter size={14} />
+          </span>
+        </div>
+
+        <div className="admin-chip-row" style={{ marginBottom: 14 }}>
+          <label className="form-field" style={{ minWidth: 160 }}>
+            <span>قابلیت</span>
+            <select
+              value={featureFilter}
+              onChange={(event) => {
+                setFeatureFilter(event.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">همه</option>
+              {Object.keys(FEATURE_LABELS).map((key) => (
+                <option key={key} value={key}>
+                  {FEATURE_LABELS[key]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="form-field" style={{ minWidth: 140 }}>
+            <span>وضعیت</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">همه</option>
+              {Object.keys(STATUS_LABELS).map((key) => (
+                <option key={key} value={key}>
+                  {STATUS_LABELS[key]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="form-field" style={{ minWidth: 180 }}>
+            <span>شناسهٔ کاربر</span>
+            <input
+              dir="ltr"
+              value={userFilter}
+              onChange={(event) => {
+                setUserFilter(event.target.value);
+                setPage(0);
+              }}
+              placeholder="user id"
+            />
+          </label>
+          <button
+            type="button"
+            className={`admin-theme-chip ${flaggedOnly ? "active" : ""}`}
+            onClick={() => {
+              setFlaggedOnly((prev) => !prev);
+              setPage(0);
+            }}
+            style={{ alignSelf: "flex-end" }}
+          >
+            <Flag size={14} /> فقط علامت‌خورده‌ها
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="admin-empty">
+            <div>
+              <LoaderCircle size={22} className="spin" />
+            </div>
+            <b>در حال بارگذاری گزارش‌ها…</b>
+          </div>
+        ) : !list || list.items.length === 0 ? (
+          <div className="admin-empty">
+            <div>
+              <Search size={22} />
+            </div>
+            <b>رکوردی با این فیلترها پیدا نشد</b>
+            <span>پس از اولین فراخوانی هوش مصنوعی، رکوردها اینجا نمایش داده می‌شوند.</span>
+          </div>
+        ) : (
+          <>
+            <div className={tableClass("admin-wrap")}>
+              <table className={tableClass("admin")}>
+                <thead>
+                  <tr>
+                    <th>زمان</th>
+                    <th>قابلیت</th>
+                    <th>مدل</th>
+                    <th>منابع</th>
+                    <th>توکن</th>
+                    <th>تأخیر</th>
+                    <th>وضعیت</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.items.map((item) => (
+                    <tr key={item.id}>
+                      <td dir="ltr">
+                        {item.created_at ? new Date(item.created_at).toLocaleString("fa-IR") : "—"}
+                      </td>
+                      <td>{FEATURE_LABELS[item.feature_key] ?? item.feature_key}</td>
+                      <td dir="ltr">{item.model_name ?? "—"}</td>
+                      <td>{item.rag_hit_count}</td>
+                      <td dir="ltr">
+                        {item.tokens_in}/{item.tokens_out}
+                      </td>
+                      <td dir="ltr">{item.latency_ms}ms</td>
+                      <td>
+                        <StatusChip status={item.status} />
+                      </td>
+                      <td>
+                        <div className="admin-chip-row">
+                          <button
+                            type="button"
+                            className="admin-theme-chip"
+                            onClick={() => void openDetail(item.id)}
+                          >
+                            <Eye size={14} /> جزئیات
+                          </button>
+                          {item.status !== "flagged" && (
+                            <button
+                              type="button"
+                              className="admin-theme-chip"
+                              onClick={() => void flagRecord(item.id)}
+                            >
+                              <Flag size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="admin-chip-row" style={{ justifyContent: "space-between", marginTop: 12 }}>
+              <span className="admin-muted">
+                {list.total.toLocaleString("fa-IR")} رکورد · صفحه {page + 1} از {totalPages}
+              </span>
+              <div className="admin-chip-row">
+                <button
+                  type="button"
+                  className="admin-theme-chip"
+                  disabled={page === 0}
+                  onClick={() => setPage((prev) => Math.max(0, prev - 1))}
+                >
+                  قبلی
+                </button>
+                <button
+                  type="button"
+                  className="admin-theme-chip"
+                  disabled={page + 1 >= totalPages}
+                  onClick={() => setPage((prev) => prev + 1)}
+                >
+                  بعدی
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      <AdminAuditDetailDrawer
+        detail={detail}
+        loading={detailLoading}
+        onClose={() => setDetail(null)}
+      />
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: string | number;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="admin-stat-card">
+      <span className="admin-stat-icon">{icon}</span>
+      <div>
+        <span className="admin-muted">{label}</span>
+        <b dir="ltr">{typeof value === "number" ? value.toLocaleString("fa-IR") : value}</b>
+      </div>
+    </div>
+  );
+}
+
+function StatusChip({ status }: { status: string }) {
+  const className =
+    status === "success"
+      ? "admin-status ok"
+      : status === "error"
+        ? "admin-status bad"
+        : "admin-status warn";
+  const icon =
+    status === "success" ? (
+      <CheckCircle2 size={13} />
+    ) : status === "error" ? (
+      <XCircle size={13} />
+    ) : (
+      <AlertTriangle size={13} />
+    );
+  return (
+    <span className={className}>
+      {icon}
+      {STATUS_LABELS[status] ?? status}
+    </span>
+  );
+}
