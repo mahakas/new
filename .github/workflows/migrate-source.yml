@@ -1,0 +1,42 @@
+name: Migrate Darsyar source into this repository
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/migrate-source.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: darsyar-source-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out destination repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clone the approved source branch
+        run: |
+          git clone --depth 1 --branch gpt https://github.com/mahakas/test01.git /tmp/darsyar-source
+
+      - name: Replace destination contents with the source snapshot
+        run: |
+          rsync -a --delete --exclude='.git' /tmp/darsyar-source/ ./
+          rm -rf .git
+          git init
+          git branch -M main
+          git remote add origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/mahakas/new.git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: migrate Darsyar project from mahakas/test01"
+          git push --force origin HEAD:main
