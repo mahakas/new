@@ -62,6 +62,7 @@ describe("apiClient", () => {
     await apiRequest("/api/v1/auth/login", {
       method: "POST",
       body: { phone_number: "09123456789", password: "secret123" },
+      csrf: false,
     });
 
     const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
