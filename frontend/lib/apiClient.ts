@@ -167,14 +167,30 @@ export type ApiRequestOptions = {
 
 const inFlight = new Map<string, Promise<unknown>>();
 
-function dedupeKey(method: string, url: string, body: unknown): string {
+function dedupeKey(
+  method: string,
+  url: string,
+  body: unknown,
+  headers?: Record<string, string>,
+  extraHeaders?: Record<string, string>
+): string {
   let serialized = "";
   try {
     serialized = body === undefined ? "" : JSON.stringify(body);
   } catch {
     serialized = String(body);
   }
-  return `${method}:${url}:${serialized}`;
+  // Mutation de-duplication is scoped to the caller's auth context. The key is
+  // held only in this module's in-memory map and prevents a pending request from
+  // one signed-in account being reused after the tab switches sessions.
+  const authHeaders = [...Object.entries(headers ?? {}), ...Object.entries(extraHeaders ?? {})]
+    .filter(([name]) =>
+      /^(authorization|x-user-token|x-admin-token|x-reauth-password)$/i.test(name.trim())
+    )
+    .map(([name, value]) => [name.toLowerCase(), value] as const)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const scope = JSON.stringify({ authHeaders, csrf: currentCsrfToken() });
+  return `${method}:${url}:${scope}:${serialized}`;
 }
 
 /**
@@ -262,7 +278,7 @@ export async function apiRequest<T = unknown>(
   };
 
   if (!useDedupe) return run();
-  const key = dedupeKey(method, url, options.body);
+  const key = dedupeKey(method, url, options.body, options.headers, options.extraHeaders);
   const existing = inFlight.get(key) as Promise<T> | undefined;
   if (existing) return existing;
   const promise = run().finally(() => {

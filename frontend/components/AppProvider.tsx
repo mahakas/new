@@ -134,6 +134,8 @@ export default function AppProvider({ children }: { children: React.ReactNode })
   const pathname = usePathname();
 
   const tokenRef = useRef<string | null>(null);
+  // Invalidates account refreshes that started before login, logout or revocation.
+  const authGenerationRef = useRef(0);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<StudentUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -154,6 +156,8 @@ export default function AppProvider({ children }: { children: React.ReactNode })
   }, []);
 
   const clearClientAuth = useCallback(() => {
+    authGenerationRef.current += 1;
+    clearCsrfMemo();
     tokenRef.current = null;
     setToken(null);
     storeUserToken(null);
@@ -164,7 +168,9 @@ export default function AppProvider({ children }: { children: React.ReactNode })
 
   const setAuthSession = useCallback(
     (nextToken: string | null, nextUser: StudentUser | null) => {
-      if (!nextToken) clearCsrfMemo();
+      // A new authoritative session must invalidate every older /auth/me response.
+      authGenerationRef.current += 1;
+      clearCsrfMemo();
       tokenRef.current = nextToken;
       setToken(nextToken);
       storeUserToken(nextToken);
@@ -246,6 +252,9 @@ export default function AppProvider({ children }: { children: React.ReactNode })
 
   const refreshAccount = useCallback(async (): Promise<StudentUser | null> => {
     const activeToken = getActiveToken();
+    const requestGeneration = ++authGenerationRef.current;
+    const isCurrentRequest = () =>
+      authGenerationRef.current === requestGeneration && getActiveToken() === activeToken;
     try {
       // NOTE (BUG-API-01): /auth/me stays on raw fetch — a 401 here just means
       // "visitor is not logged in" (handled by clearClientAuth), NOT an expired API
@@ -255,6 +264,7 @@ export default function AppProvider({ children }: { children: React.ReactNode })
         credentials: "same-origin",
         headers: buildUserAuthHeaders(activeToken),
       });
+      if (!isCurrentRequest()) return null;
       if (!res.ok) {
         clearClientAuth();
         return null;
@@ -264,6 +274,8 @@ export default function AppProvider({ children }: { children: React.ReactNode })
         user?: StudentUser | null;
         csrf_token?: string;
       };
+      // The session may have changed while the response body was being read.
+      if (!isCurrentRequest()) return null;
       if (payload.csrf_token) rememberCsrfToken(payload.csrf_token);
       if (payload.authenticated && payload.user) {
         tokenRef.current = activeToken;

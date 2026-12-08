@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   apiRequest,
@@ -20,6 +20,11 @@ describe("apiClient", () => {
   beforeEach(() => {
     clearCsrfMemo();
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    document.cookie = "iran_tutor_csrf=; Max-Age=0; path=/";
+    vi.unstubAllGlobals();
   });
 
   it("attaches the CSRF token from the cookie to mutating requests", async () => {
@@ -134,6 +139,43 @@ describe("apiClient", () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     release(jsonResponse({ ok: true }));
     await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }]);
+  });
+
+
+  it("does not de-duplicate identical mutations across different user sessions", async () => {
+    let releaseFirst: (value: Response) => void = () => {};
+    let releaseSecond: (value: Response) => void = () => {};
+    const firstPending = new Promise<Response>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondPending = new Promise<Response>((resolve) => {
+      releaseSecond = resolve;
+    });
+    document.cookie = "iran_tutor_csrf=csrf-session; path=/";
+    const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      return headers["X-User-Token"] === "user-session-a" ? firstPending : secondPending;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = apiRequest("/api/v1/messages", {
+      method: "POST",
+      body: { message: "same payload" },
+      headers: { "X-User-Token": "user-session-a" },
+    });
+    const second = apiRequest("/api/v1/messages", {
+      method: "POST",
+      body: { message: "same payload" },
+      headers: { "X-User-Token": "user-session-b" },
+    });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    releaseFirst(jsonResponse({ owner: "a" }));
+    releaseSecond(jsonResponse({ owner: "b" }));
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { owner: "a" },
+      { owner: "b" },
+    ]);
   });
 
   it("reports network failures instead of throwing a raw TypeError", async () => {
