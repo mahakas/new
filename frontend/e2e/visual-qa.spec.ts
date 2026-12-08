@@ -382,7 +382,7 @@ async function captureRoutes(
         }) + "\n",
         "utf8"
       );
-      await page.screenshot({ path: `${SHOTS}/${tag}__${name}.png`, fullPage: true });
+      await page.screenshot({ path: `${SHOTS}/${tag}__${name}.jpg`, type: "jpeg", quality: 88, fullPage: true });
     });
   }
 }
@@ -394,7 +394,7 @@ test.describe("landing", () => {
       await page.goto("/", { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("networkidle").catch(() => undefined);
       await page.waitForTimeout(600);
-      await page.screenshot({ path: `${SHOTS}/landing__${vpName}__landing.png`, fullPage: true });
+      await page.screenshot({ path: `${SHOTS}/landing__${vpName}__landing.jpg`, type: "jpeg", quality: 88, fullPage: true });
     });
   }
 });
