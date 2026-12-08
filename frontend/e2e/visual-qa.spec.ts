@@ -306,6 +306,9 @@ async function captureRoutes(
           wide,
         };
       });
+      const serverErrors = failedResponses.filter((item) => /^5\\d\\d\\s/.test(item));
+      expect.soft(serverErrors, `${tag}__${name} server errors`).toEqual([]);
+
       const expectedAccent = theme === "light" ? "#4f46e5" : "#a5b4fc";
       const expectedCanvas = theme === "light" ? "#f5f6fc" : "#11152a";
       expect.soft(diag.brandAccent, `${tag}__${name} default brand accent`).toBe(expectedAccent);
