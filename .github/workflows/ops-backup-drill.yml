@@ -23,6 +23,9 @@ on:
       - ".github/workflows/ops-backup-drill.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -54,9 +57,9 @@ jobs:
       SECRET_KEY: ci-backup-drill-secret-key-32-chars-min
       BACKUP_PG_DRILL_URL: postgresql+asyncpg://darsyar:darsyar@localhost:5432/darsyar_drill
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -75,7 +78,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/postgres16-bin"
           cat > "$RUNNER_TEMP/postgres16-bin/pg_dump" <<'EOF'
           #!/usr/bin/env bash
-          exec docker run --rm --network host \
+          exec docker run --rm --network host -e PGPASSWORD \
             -v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
             -v /tmp:/tmp \
             -w "${GITHUB_WORKSPACE}/backend" \
