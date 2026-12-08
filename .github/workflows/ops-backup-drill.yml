@@ -86,7 +86,7 @@ jobs:
           EOF
           cat > "$RUNNER_TEMP/postgres16-bin/pg_restore" <<'EOF'
           #!/usr/bin/env bash
-          exec docker run --rm --network host \
+          exec docker run --rm --network host -e PGPASSWORD \
             -v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
             -v /tmp:/tmp \
             -w "${GITHUB_WORKSPACE}/backend" \
